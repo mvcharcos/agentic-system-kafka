@@ -16,51 +16,12 @@ from pathlib import Path
 from filelock import Timeout, FileLock
 
 from dotenv import load_dotenv
-
-from langchain.prompts import ChatPromptTemplate 
-from langchain_core.output_parsers.string.StrOutputParser
-
-from langchain_huggingface import HuggingFacePipeline
-from langchain_huggingface.llms import HuggingFacePipeline
-from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
+from langchain.llms import FakeLLM
 
 ###########################################################################
 ## FUNCTIONS 
 ###########################################################################
-def example_helloworld_langchain ():
-    logging.debug("[example_helloworld_langchain] entering method")
 
-    prompt = ChatPromptTemplate.from_messages(
-        [
-            ("system", "You are well-known export of LLM application development."),
-            ("user", "{input}")
-        ]
-    )
-    output_parser = StrOutputParser()
-    chain = prompt | llm | output_parser
-    answer = chain.invoke({"input": "how can langsmith help with testing?"})
-    logging.debug("[example_helloworld_langchain] answer: {}".format(answer))
-
-def example_helloworld_huggingface ():
-    logging.debug("[example_helloworld_huggingface] entering method")
-
-    model_id = "gpt2"
-    tokenizer = AutoTokenizer.from_pretrained(model_id)
-    model = AutoModelForCausalLM.from_pretrained(model_id)
-    pipe = pipeline("text-generation", model=model, tokenizer=tokenizer, max_new_tokens=10)
-    pipe = HuggingFacePipeline(pipeline=pipe)
-
-    prompt = ChatPromptTemplate.from_messages(
-        [
-            ("system", "You are well-known export of LLM application development."),
-            ("user", "{input}")
-        ]
-    )
-    output_parser = StrOutputParser()
-    chain = prompt | pipe | output_parser
-    
-    answer = chain.invoke({"input": "how can langsmith help with testing?"})
-    logging.debug("[example_hello_langchain] answer: {}".format(answer))
 
 ###########################################################################
 ## MAIN 
@@ -84,7 +45,9 @@ def main():
             main_pid_file.write(str(os.getpid()))
             main_pid_file.close()
 
-            load_dotenv()
+            #load_dotenv()
+            print(os.environ.get("GOOGLE_GEMINI_KEY"))
+            fake_llm = FakeLLM(responses=["Hello"])
 
             os.remove("{}{}socib-llm.pid".format(main_home, os.sep))
     except Timeout:
