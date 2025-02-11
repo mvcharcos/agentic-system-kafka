@@ -55,7 +55,6 @@ class GitlabTool (object):
             if self.my_projects is None:
                 self.my_projects = {}
                 for p in self.client.projects.list(iterator=True):
-                    logging.debug(p)
                     self.my_projects[p.id] = {
                         "id": p.id,
                         "created": p.created_at,
@@ -71,6 +70,23 @@ class GitlabTool (object):
 
         return self.my_projects 
 
+    def get_project_details (self, projectID):
+        logging.debug(f"[GitlabTool::get_project_details] entering method with param: {projectID}")
+
+        data = None
+        try:
+            data = self.projects[projectID]
+            data["CI/CD"] = {}
+
+            project = self.client.projects.get(projectID, statistics=True)
+            logging.debug(f"[GitlabTool::get_project_details] stats project {projectID}: {project.statistics}")
+            for v in project.variables.list(iterator=True):
+                data["CI/CD"][v.key] = v.value
+        except Exception as e:
+            logging.error(f"[GitlabTool::get_project_details] error: {e}")
+            data = None
+
+        return json.dumps(data, indent=4)
 
 
 @tool
@@ -82,14 +98,17 @@ def get_projects () -> str:
     return PROJECTS
 
 @tool
-def get_project_id (projectNAME) -> int:
+def get_project_id (projectNAME: str) -> int:
     """Return the project id for a project name in GitLab for SOCIB."""
-    logging.debug("[get_project_id] entering method")
+    logging.debug(f"[get_project_id] entering method with param: {projectNAME}")
 
     try:
-        projects = GitlabTool.instance().projects.list(iterator=True)
-        for project in projects:
-            if project.name == projectNAME: return project.id
+        for k in GitlabTool.instance().projects:
+            if GitlabTool.instance().projects[k]["name"] == projectNAME:
+                logging.debug(f"[get_project_id] project id {k} for '{projectNAME}'") 
+                return k
+            else:
+               logging.debug("[get_project_id] {}".format(GitlabTool.instance().projects[k]["name"]))
     except Exception as e:
         logging.error(f"[get_projects] error: {e}")
 
@@ -103,24 +122,5 @@ def get_project_details (projectID: int) -> str:
         associated web domain, host and destination port.
     Information is returned in JSON format"""
     
-    logging.debug("[get_project_details] entering method")
-
-    data = {}
-
-    try:
-        project = GitlabTool.instance().projects.get(projectID, statistics=True)
-        logging.debug(f"[get_project_details] stats project {projectID}: {project.statistics}")
-
-        for variable in project.variables.list(iterator=True):
-            data.append(
-                {
-                    #"projectID": projectID,
-                    #"projectNAME": projectNAME,
-                    "variable": variable.key, 
-                    "value": variable.value
-                }
-            )
-    except Exception as e:
-        logging.error(f"[get_project_details] error: {e}")
-
-    return json.dumps(data, indent=4)
+    logging.debug(f"[get_project_details] entering method with param: {projectID}")
+    return GitlabTool.instance().get_project_details(projectID)
