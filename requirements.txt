@@ -46,10 +46,11 @@ ollama
 openai
 
 pandas
+profilehooks
+prometheus-api-client
 promptwatch
 pypdf
 pycountry
-profilehooks
 python-gitlab
 
 
