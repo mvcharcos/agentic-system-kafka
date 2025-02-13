@@ -33,7 +33,7 @@ langchain-ollama
 langchain-openai
 langchain-redis
 #langchain-postgres
-langchain-test
+langchain-tests
 langchain-unstructured
 langsmith
 langdetect
@@ -62,3 +62,9 @@ requests
 transformers
 
 #-e .
+
+flask
+flask_session
+
+langgraph
+langchain_google_genai
