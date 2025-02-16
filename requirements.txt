@@ -35,6 +35,8 @@ langchain-redis
 #langchain-postgres
 langchain-tests
 langchain-unstructured
+langgraph
+langgraph-checkpoint
 langsmith
 langdetect
 
@@ -49,6 +51,7 @@ pandas
 profilehooks
 prometheus-api-client
 promptwatch
+pylertalertmanager
 pypdf
 pycountry
 python-gitlab

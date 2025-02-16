@@ -94,7 +94,7 @@ class TestMonitoringTool(unittest.TestCase):
                 SOCIB prometheus provides following metrics:
                 {knowledge}
 
-                Use knowledge of the metrics in prometheus SOCIB to build and execute the proper promql query to answer the question. 
+                Use knowledge of the metrics in prometheus SOCIB to build and execute a promql query to answer the question. 
                 Filter host by labels 'host'.
                 Filter container by label 'name'.
 

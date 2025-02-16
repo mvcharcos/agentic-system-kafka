@@ -21,7 +21,7 @@ class PrometheusTool (object):
 
     def __init__(self):
         logging.debug("[PrometheusTool] entering method")
-        self.url = os.environ.get("PROMETHEUS_URL", default="CREATE_ENV_VAR_GITLAB_URL") 
+        self.url = os.environ.get("PROMETHEUS_URL", default="CREATE_ENV_VAR_PROMETHEUS_URL") 
         self.client = PrometheusConnect(url =self.url, disable_ssl=False)
 
         self.prometheus_metrics = {}
@@ -106,7 +106,7 @@ def get_metrics () -> str:
 
 @tool
 def get_metric_value (query: str) -> str:
-    """Return result of promql query in SOCIB prometheus"""
+    """Return result of input promql query over SOCIB prometheus"""
     logging.debug("[get_metrics] entering method")
 
     VALUE = PrometheusTool.instance().do_query(query)
