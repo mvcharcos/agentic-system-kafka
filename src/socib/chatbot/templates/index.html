@@ -104,7 +104,27 @@
             loadChatHistory();
         });
 
+
         function loadChatHistory() {
+            let chatHistory;
+            try {
+                chatHistory = JSON.parse({{ chat_history|tojson|safe }});
+            } catch (error) {
+                console.error("Error parsing chat history:", error);
+                chatHistory = [];  // Default to empty array if parsing fails
+            }            let chatDiv = document.getElementById("chat");
+
+            chatHistory.forEach(msg => {
+                let messageType = msg.type === "HumanMessage" ? "user" : "bot";
+                chatDiv.innerHTML += `
+                    <div class="message-container">
+                        <div class="message ${messageType}">${msg.content}</div>
+                        <span class="copy-icon" onclick="copyToClipboard(this)">📋</span>
+                    </div>
+                `;
+            });
+        }
+        function loadChatHistory_old() {
             fetch("/")
                 .then(response => response.text())
                 .then(data => {
