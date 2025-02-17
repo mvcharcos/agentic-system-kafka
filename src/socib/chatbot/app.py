@@ -9,10 +9,11 @@ from langchain.memory import ConversationBufferMemory, ConversationSummaryMemory
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage, AIMessage
 from langchain.prompts import PromptTemplate
+from socib.config.config import SECRET_KEY, LLM_TOOLS, LLM_CONFIG
+from socib.llm.tools.gitlab import GitlabTool
 
-from socib.chatbot.config.config import SECRET_KEY, LLM_TOOLS, LLM_CONFIG
-
-MAX_CHAT_HISTORY = 5  # Number of messages exchanged
+MAX_CHAT_HISTORY = os.environ.get("MAX_CHAT_HISTORY",5)  # Number of messages exchanged
+GitlabTool.instance()
 
 # Initialize  [Gemini Model](https://ai.google.dev/gemini-api/docs/models/gemini)
 llm = ChatGoogleGenerativeAI(

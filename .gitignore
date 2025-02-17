@@ -142,3 +142,4 @@ cython_debug/
 # OSX artifacts
 .DS_Store
 
+**/flask_session

@@ -4,11 +4,12 @@ import secrets
 import importlib
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
 LOG_LEVEL = os.getenv('LOG_LEVEL', "WARNING")
 PATH_TO_LOG = os.getenv('PATH_TO_LOG', os.path.join(BASE_DIR, "logs"))
 lOG_FILENAME = os.getenv('LOG_FILENAME', "madmp.log")
-LLM_JSON_FILE = os.getenv("LLM_JSON_CONFIG_FILE", os.path.join(BASE_DIR, "config", "llm_config.json"))
+LLM_JSON_FILE = os.getenv("LLM_JSON_CONFIG_FILE", os.path.join(BASE_DIR, "socib", "config", "llm_config.json"))
+CACHE_PATH = os.getenv("CACHE_PATH", os.path.join(BASE_DIR, "socib", "cache"))
 
 LOGGING = {
     'version': 1,
