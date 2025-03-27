@@ -1,4 +1,4 @@
-from socib.llm.agents import Agent
+from socib.llm.agents.agent import Agent
 
 class DEVOPSAgent (Agent):
 

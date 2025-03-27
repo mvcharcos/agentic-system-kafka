@@ -11,13 +11,14 @@ from typing import Optional
 from langchain_core.tools import tool
 
 from socib.config.config import CACHE_PATH
+from socib.llm.agents.agent import BaseAgent
 from socib.llm.annotations import singleton
 
 PROJECTS_CACHE_FILE = os.path.join(CACHE_PATH, "gitlab_projects.json")
 PROJECT_DETAILS_CACHE_FILE = os.path.join(CACHE_PATH, "gitlab_project_details.json")
 
 @singleton
-class GitlabTool (object):
+class GitlabTool (BaseAgent):
     """
     TODO doc
     """

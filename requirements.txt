@@ -69,6 +69,10 @@ transformers
 
 flask
 flask_session
+flask-socketio
+kafka-python
+eventlet
 
 langgraph
 langchain_google_genai
+

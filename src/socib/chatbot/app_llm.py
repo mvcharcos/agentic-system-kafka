@@ -95,7 +95,7 @@ def index():
     # ✅ Extract real user questions before sending to the UI
     cleaned_chat_history = extract_real_questions(chat_history)
 
-    return render_template("index.html", chat_history=json.dumps(cleaned_chat_history, ensure_ascii=False))
+    return render_template("index_llm.html", chat_history=json.dumps(cleaned_chat_history, ensure_ascii=False))
 
 @app.route("/chat", methods=["POST"])
 def chat():
