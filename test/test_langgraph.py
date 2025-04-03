@@ -32,7 +32,7 @@ from langchain_core.messages import HumanMessage
 from langchain_community.agent_toolkits.load_tools import load_tools
 from langchain_community.llms import FakeListLLM
 
-from socib.llm.tools import gitlab
+from socib.llm.tools import gitlab_agent
 from socib.llm.tools import prometheus
 from socib.llm.tools import alertmanager
 

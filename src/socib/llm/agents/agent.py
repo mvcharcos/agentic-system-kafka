@@ -2,10 +2,10 @@ import os
 import json
 import time
 import inspect
-import logging
+import logging.config
 import importlib
 from kafka import KafkaConsumer, KafkaProducer
-from langchain_core.tools import Tool
+from langchain_core.tools import Tool, BaseTool
 from abc import ABC, abstractmethod
 from langchain.agents import initialize_agent
 from langchain.agents import AgentType
@@ -13,6 +13,10 @@ from langchain.memory import ConversationBufferMemory, ConversationSummaryMemory
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages import HumanMessage, AIMessage
 from langchain.prompts import PromptTemplate
+from socib.config.config import LOGGING
+
+logging.config.dictConfig(LOGGING)
+logger = logging.getLogger(__name__)
 
 """
 Kafka messages
@@ -26,51 +30,72 @@ Kafka messages
 }
 """
 
+def safe_deserializer(m):
+    try:
+        decoded = m.decode('utf-8')
+        logger.debug(f"Raw Kafka message: '{decoded}'")
+        return json.loads(decoded)
+    except Exception as e:
+        logger.error(f"Failed to deserialize message: {m} | Error: {e}")
+        return None
+
+
 class BaseAgent (ABC):
 
     def __init__(self, name):
         self.name = name
+        self.seen_agent_responses = {}  # key: question → set of (agent, response)
 
     # @abstractmethod
     # def todo (self): pass
 
-    def run(self, use_memory: bool = True):
+    def run_agent(self, use_memory: bool = True):
         if not self.llm_agent:
-            logging.error("LLM agent was not initialized")
+            logger.error("LLM agent was not initialized. Use start_llm to start method LLM agent.")
             return
 
-        logging.info(f"[{self.name}] Listening for messages...")
+        logger.info(f"[{self.name}] Listening for messages...")
         self.use_memory = use_memory
 
         for message in self.listen():
+            if message is None:
+                continue
             try:
-                logging.debug(f"[{self.name}] Received: {message}")
+                logger.debug(f"[{self.name}] Received: {message}")
+                # Skip if this message contains no new info
+                if self.is_history_already_seen(message):
+                    logger.debug(f"[{self.name}] Skipping redundant message")
+                    continue
                 if not self.relevance_checker(message):
-                    logging.debug(f"[{self.name}] Skipping message (not relevant)")
+                    logger.debug(f"[{self.name}] Skipping message (not relevant)")
                     continue
 
                 improved = self.handle_message(message)
                 if improved:
-                    logging.info(f"[{self.name}] Responding with improvement")
+                    logger.info(f"[{self.name}] Responding with improvement")
                     self.send({
                         "original_question": message["original_question"],
                         "latest_response": improved,
+                        "sender": self.name,
                         "history": message.get("history", []) + [{
                             "agent": self.name,
                             "timestamp": time.time(),
                             "response": improved
                         }]
                     })
-            except Exception as e:
-                logging.error(f"[{self.name}] Error: {e}", exc_info=True)
+                    # Merge in the newly seen history
+                    self.seen_agent_responses[message["original_question"]].add((self.name, improved))
 
-    def connect(self, bootstrap_servers: str, consume_topic: str, produce_topic: str):
+            except Exception as e:
+                logger.error(f"[{self.name}] Error: {e}", exc_info=True)
+
+    def connect_streaming(self, bootstrap_servers: str = "localhost:29092", consume_topic: str = "oceanchat", produce_topic: str = "oceanchat"):
         self.consumer = KafkaConsumer(
             consume_topic,
             bootstrap_servers=bootstrap_servers,
-            value_deserializer=lambda m: json.loads(m.decode('utf-8')),
+            value_deserializer=lambda m: safe_deserializer(m),
             auto_offset_reset='earliest',
-            group_id='agent-group'
+            group_id= f"agent-group-{self.name}"
         )
         self.producer = KafkaProducer(
             bootstrap_servers=bootstrap_servers,
@@ -78,10 +103,14 @@ class BaseAgent (ABC):
         )
         self.produce_topic = produce_topic
 
-
     def listen(self):
-        for msg in self.consumer:
-            yield msg.value
+        logger.info(f"[{self.name}] Waiting for messages on Kafka topic...")
+        try:
+            for msg in self.consumer:
+                logger.info(f"[{self.name}] Received raw Kafka message: {msg}")
+                yield msg.value
+        except Exception as e:
+            logger.error(f"[{self.name}] Error while consuming: {e}", exc_info=True)
 
     def send(self, message: dict):
         self.producer.send(self.produce_topic, message)
@@ -121,7 +150,7 @@ class BaseAgent (ABC):
             memory=self.memory
         )
 
-    def create_conversation_prompt(self):
+    def create_conversation_from_agent_memory(self):
         if len(self.memory.chat_memory.messages) > self.llm_memory_length:  # Summarize if too long
             self.summary_memory.save_context(
                 {"input": self.memory.chat_memory.messages[-1 * self.llm_memory_length].content},
@@ -129,52 +158,107 @@ class BaseAgent (ABC):
             )
             self.memory.chat_memory.messages = self.summary_memory.chat_memory.messages
         full_conversation = "\n".join([msg.content for msg in self.memory.chat_memory.messages])
+
+        # TODO: eventually add a global memory to persist knowledge across runs (e.g. RAG, vector DB) but that’s a separate layer.
+
         return full_conversation
 
     def relevance_checker(self, message: dict) -> bool:
-        original = message.get("original_question", "")
-        latest = message.get("latest_response", "")
+        if (message is None or
+                "original_question" not in message):
+            return False
+        if "sender" in message and message["sender"] == self.name:
+            return False
+        user_question = message.get("original_question", "")
+        latest_response = message.get("latest_response", "")
+        formatted_history = ""
+        history = self.build_combined_history(message)
+        if history:
+            formatted_history = "Previous Contributions:" + "\n".join(f"- {entry['agent']}: {entry['response']}" for entry in history)
 
-        prompt_template = (
-            "You are an intelligent agent with access to tools. "
-            "Based on your capabilities, decide whether you can meaningfully improve the current answer.\n\n"
-            "User question:\n\"{user_question}\"\n\n"
-            "Current response:\n\"{latest_response}\"\n\n"
-            "Only respond with a helpful improvement if you can. Otherwise, say '__SKIP__'."
-        )
+        prompt_latest_response = f"Current response:\n{latest_response}\n" if latest_response else ""
 
-        prompt = prompt_template.format(
-            user_question=original,
-            latest_response=latest
-        )
-        response = self.llm_agent.run(prompt)
+        # TODO: It is not building correctly the available tools so it does not find anything relevant ever.
+        available_tools = "\n".join(f"- {tool.name}: {tool.description}" for tool in self.agent_tools)
 
-        return response.strip() != "__SKIP__"
+        prompt = f"""
+        You are an intelligent agent with access to the following specialized tools:
+        {available_tools}
 
+        You are reviewing an existing answer to a user question.
+        Your task is to decide whether you can provide a more helpful or complete response **based only on the tools and data available to you.**
+
+        If you believe you **cannot** improve the current answer using your available tools or context, respond only with '__SKIP__'.
+
+        Never speculate. Never respond if more information is needed. Only respond if you can **directly** improve the answer based on your capabilities.
+
+        User Question:
+        {user_question}
+
+        {prompt_latest_response}
+        
+        {formatted_history}
+        """
+
+        response = self.llm.invoke(prompt)
+        # Extract the string from the AIMessage object
+        if hasattr(response, 'content'):
+            response_text = response.content.strip()
+        else:
+            response_text = str(response).strip()
+
+        return response_text != "__SKIP__"
+
+    def build_combined_history(self, message: dict) -> list:
+        """Merge message['history'] and locally seen_agent_responses (deduplicated)."""
+        seen = self.seen_agent_responses.get(message["original_question"], set())
+        history_from_seen = [{"agent": agent, "response": response} for agent, response in seen]
+
+        history_from_message = message.get("history", [])
+
+        # Deduplicate by agent + response
+        all_history = {
+            (entry["agent"], entry["response"]): entry
+            for entry in history_from_message + history_from_seen
+            if "agent" in entry and "response" in entry
+        }
+
+        return list(all_history.values())
 
     def handle_message(self, message):
-
         original = message.get("original_question", "")
         latest = message.get("latest_response", "")
-        prompt = PromptTemplate(
-            input_variables=["query"],
-            template="""
-            You are an intelligent agent with access tools. Answer the user's question accurately and concisely.
-            Only return the final answer with no extra formatting.
-            Previous Conversation:\n{full_conversation}\n\n
-            
-            New Question: {user_question}
-            Response:
-            """
-        )
+        exchange_conversation = message.get("history", [])
+        # But instead of relying only on that message, use all you've seen:
+        all_seen_responses = self.seen_agent_responses.get(message["original_question"], set())
+
+        exchange_section = ""
+        if all_seen_responses:
+            exchange_section = "This is what other agents have said:\n"
+            for agent, response in sorted(all_seen_responses):
+                exchange_section += f"- {agent}: {response}\n"
+
+        memory_conversation = ""
         if self.use_memory:
             if self.memory_data:
                 self.memory.chat_memory.messages = self.memory_data
-            full_conversation = self.create_conversation_prompt()
-            question = prompt.format(user_question=original, full_conversation=full_conversation)
-        else:
-            question = message
-        response = self.llm_agent.run(question)
+            memory_conversation = self.create_conversation_from_agent_memory()
+
+        # Build dynamic sections
+        memory_section = f"This is what I know from previous conversations:\n{memory_conversation}\n\n" if memory_conversation else ""
+
+        # Build final prompt manually
+        full_prompt = f"""
+        You are an intelligent agent with access tools. Answer the user's question accurately and concisely.
+        Only return the final answer with no extra formatting.
+        {memory_section}{exchange_section}
+        New Question: {original}
+        Response:
+        """
+
+        logger.debug(f"[{self.name}] Final prompt sent to LLM:\n{full_prompt.strip()}")
+
+        response = self.llm_agent.run(full_prompt.strip())
         return response
 
     def load_tools(self):
@@ -184,6 +268,35 @@ class BaseAgent (ABC):
 
         self.agent_tools = []
         for name, obj in inspect.getmembers(module):
-            if isinstance(obj, Tool):
+            if isinstance(obj, BaseTool):  # Matches Tool, StructuredTool, etc.
                 self.agent_tools.append(obj)
+                logger.debug(f"[load_tools] Loaded tool: {obj.name}")
+
+    def normalize_history(self, history: list) -> set:
+        """Convert history list into a set of (agent, response) pairs for comparison."""
+        return set(
+            (entry.get("agent"), entry.get("response"))
+            for entry in history
+            if "agent" in entry and "response" in entry
+        )
+
+    def is_history_already_seen(self, message: dict) -> bool:
+        question = message.get("original_question", "")
+        current_history = self.normalize_history(message.get("history", []))
+
+        if not current_history:
+            return False
+
+        seen = self.seen_agent_responses.get(question, set())
+
+        # If current history is fully contained in what we've already seen, skip it
+        return current_history.issubset(seen)
+
+    def update_seen_history(self, message: dict):
+        question = message.get("original_question", "")
+        current_observation = self.normalize_history(message.get("history", []))
+
+        existing = self.seen_agent_responses.get(question, set())
+        self.seen_agent_responses[question] = existing.union(current_observation)
+
 

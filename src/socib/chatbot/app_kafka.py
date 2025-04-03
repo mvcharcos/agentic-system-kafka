@@ -63,12 +63,17 @@ def chat():
     producer.flush()
     return {"status": "sent"}
 
-
+# It's usually there for one of these reasons:
+# Debugging: Helps you see when a user connects
+# Future auth: You might check tokens or session info
+# Assign rooms/sessions: In multi-user setups, bind socket to user
+# Welcome message or ping: Send a message to the frontend on connect
 @socketio.on("connect")
 def handle_connect():
     logging.info("Client connected")
 
-
+# Binding a socket to a user or session
+# Could be use to logs and echoe the session ID
 @socketio.on("join")
 def handle_join(data):
     logging.info(f"Client joined room: {session['conversation_id']}")

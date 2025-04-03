@@ -21,7 +21,7 @@ from langchain_experimental.tools import PythonREPLTool
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from socib.llm.tools import gitlab
+from socib.llm.tools import gitlab_agent
 from socib.llm.tools import prometheus
 
 class TestMonitoringTool(unittest.TestCase):

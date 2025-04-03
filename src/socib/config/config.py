@@ -1,3 +1,4 @@
+import logging
 import os
 import json
 import secrets
@@ -7,9 +8,13 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 LOG_LEVEL = os.getenv('LOG_LEVEL', "WARNING")
 PATH_TO_LOG = os.getenv('PATH_TO_LOG', os.path.join(BASE_DIR, "logs"))
-lOG_FILENAME = os.getenv('LOG_FILENAME', "madmp.log")
+os.makedirs(PATH_TO_LOG, exist_ok=True)
+
+lOG_FILENAME = os.getenv('LOG_FILENAME', "scb_dc_llm_core.log")
 LLM_JSON_FILE = os.getenv("LLM_JSON_CONFIG_FILE", os.path.join(BASE_DIR, "socib", "config", "llm_config.json"))
+
 CACHE_PATH = os.getenv("CACHE_PATH", os.path.join(BASE_DIR, "socib", "cache"))
+os.makedirs(CACHE_PATH, exist_ok=True)
 
 LOGGING = {
     'version': 1,
@@ -59,9 +64,14 @@ def load_tools(tool_list):
     tools = []
     for tool_path in tool_list:
         module_name, tool_name = tool_path.rsplit(".", 1)  # Splits "gitlab.get_projects" into ["gitlab", "get_projects"]
-        module = importlib.import_module(f"socib.llm.tools.{module_name}")  # Dynamically import module
-        tool = getattr(module, tool_name)  # Get tool function
-        tools.append(tool)
+        try:
+            module = importlib.import_module(f"socib.llm.tools.{module_name}")  # Dynamically import module
+            tool = getattr(module, tool_name)  # Get tool function
+            tools.append(tool)
+        except Exception as e:
+            logging.error(f"Could not load {module_name}")
+            logging.error(str(e))
+            continue
     return tools
 
 LLM_TOOLS = load_tools(LLM_CONFIG["tools"])

@@ -3,6 +3,6 @@
     "temperature": 0.7,
     "google_api_key": "CREATE_ENV_VAR_GOOGLE_GEMINI_KEY",
     "agent_type": "STRUCTURED_CHAT_ZERO_SHOT_REACT_DESCRIPTION",
-    "tools": ["gitlab.get_projects", "gitlab.get_project_id", "gitlab.get_project_details",
-        "gitlab.level_cicd_integration", "gitlab.get_cicd_metrics"]
+    "tools": ["gitlab_agent.get_projects", "gitlab_agent.get_project_id", "gitlab_agent.get_project_details",
+        "gitlab_agent.level_cicd_integration", "gitlab_agent.get_cicd_metrics"]
 }

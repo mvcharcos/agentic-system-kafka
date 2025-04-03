@@ -5,26 +5,31 @@ import os
 import json
 import gitlab
 import asyncio
-import logging
+import logging.config
 import threading
 from typing import Optional
 from langchain_core.tools import tool
 
-from socib.config.config import CACHE_PATH
+from socib.config.config import CACHE_PATH, LOGGING
 from socib.llm.agents.agent import BaseAgent
 from socib.llm.annotations import singleton
+
+logging.config.dictConfig(LOGGING)
+logger = logging.getLogger(__name__)
+
 
 PROJECTS_CACHE_FILE = os.path.join(CACHE_PATH, "gitlab_projects.json")
 PROJECT_DETAILS_CACHE_FILE = os.path.join(CACHE_PATH, "gitlab_project_details.json")
 
 @singleton
-class GitlabTool (BaseAgent):
+class GitlabAgent (BaseAgent):
     """
     TODO doc
     """
 
     def __init__(self):
-        logging.debug("[GitlabTool] entering method")
+        super().__init__(name="gitlab_agent")
+        logger.debug("[GitlabAgent] entering method")
         self.url = os.environ.get("GITLAB_URL", default="CREATE_ENV_VAR_GITLAB_URL")
         self.private_token = os.environ.get("GITLAB_API_TOKEN", default="CREATE_ENV_VAR_GITLAB_API_TOKEN")  
         self.client = gitlab.Gitlab(url=self.url, private_token=self.private_token)
@@ -43,10 +48,10 @@ class GitlabTool (BaseAgent):
         if os.path.exists(PROJECTS_CACHE_FILE):
             try:
                 with open(PROJECTS_CACHE_FILE, "r") as f:
-                    logging.debug("[GitlabTool] Loading cached projects from disk")
+                    logger.debug("[GitlabAgent] Loading cached projects from disk")
                     return json.load(f)
             except Exception as e:
-                logging.error(f"[GitlabTool] Error loading cached projects: {e}")
+                logger.error(f"[GitlabAgent] Error loading cached projects: {e}")
         return {}  # Return empty dictionary if no cache available
 
     def save_projects_to_disk(self):
@@ -54,9 +59,9 @@ class GitlabTool (BaseAgent):
         try:
             with open(PROJECTS_CACHE_FILE, "w") as f:
                 json.dump(self.gitlab_projects, f, indent=4, ensure_ascii=False)
-            logging.debug("[GitlabTool] Projects saved to disk successfully")
+            logger.debug("[GitlabAgent] Projects saved to disk successfully")
         except Exception as e:
-            logging.error(f"[GitlabTool] Error saving projects to disk: {e}")
+            logger.error(f"[GitlabAgent] Error saving projects to disk: {e}")
 
     # Project Details Caching
     def load_project_details_from_disk(self):
@@ -64,10 +69,10 @@ class GitlabTool (BaseAgent):
         if os.path.exists(PROJECT_DETAILS_CACHE_FILE):
             try:
                 with open(PROJECT_DETAILS_CACHE_FILE, "r") as f:
-                    logging.debug("[GitlabTool] Loading cached project details from disk")
+                    logger.debug("[GitlabAgent] Loading cached project details from disk")
                     return json.load(f)
             except Exception as e:
-                logging.error(f"[GitlabTool] Error loading project details: {e}")
+                logger.error(f"[GitlabAgent] Error loading project details: {e}")
         return {}
 
     def save_project_details_to_disk(self):
@@ -75,13 +80,13 @@ class GitlabTool (BaseAgent):
         try:
             with open(PROJECT_DETAILS_CACHE_FILE, "w") as f:
                 json.dump(self.project_details, f, indent=4, ensure_ascii=False)
-            logging.debug("[GitlabTool] Project details saved to disk successfully")
+            logger.debug("[GitlabAgent] Project details saved to disk successfully")
         except Exception as e:
-            logging.error(f"[GitlabTool] Error saving project details to disk: {e}")
+            logger.error(f"[GitlabAgent] Error saving project details to disk: {e}")
 
     async def update_projects(self):
         """Asynchronously updates the list of GitLab projects."""
-        logging.debug("[GitlabTool] Starting async project update")
+        logger.debug("[GitlabAgent] Starting async project update")
         try:
             projects = {}
 
@@ -98,13 +103,13 @@ class GitlabTool (BaseAgent):
 
             self.gitlab_projects = projects  # ✅ Update internal state
             self.save_projects_to_disk()  # ✅ Save updated projects to disk
-            logging.info("[GitlabTool] Projects updated successfully")
+            logger.info("[GitlabAgent] Projects updated successfully")
         except Exception as e:
-            logging.error(f"[GitlabTool] Error updating projects: {e}")
+            logger.error(f"[GitlabAgent] Error updating projects: {e}")
 
     def update_projects_async(self):
         """Runs the async function in a separate thread to avoid blocking."""
-        logging.debug("[GitlabTool] Starting async project update in background thread")
+        logger.debug("[GitlabAgent] Starting async project update in background thread")
 
         def run():
             asyncio.run(self.update_projects())  # ✅ Ensure execution in an event loop
@@ -113,7 +118,7 @@ class GitlabTool (BaseAgent):
         thread.start()
 
     def update_project_details_old (self, projectID: int, force_update=False) -> dict:
-        logging.debug(f"[GitlabTool::update_project_details] entering method with param: {projectID}")
+        logger.debug(f"[GitlabAgent::update_project_details] entering method with param: {projectID}")
 
         if projectID in self.project_details and not force_update:
             return self.project_details[projectID]
@@ -124,7 +129,7 @@ class GitlabTool (BaseAgent):
             for v in project.variables.list(iterator=True):
                 self.project_details[projectID]["cicd_variables"][v.key] = v.value
         except Exception as e:
-            logging.error(f"[GitlabTool::update_project_details] error: {e}")
+            logger.error(f"[GitlabAgent::update_project_details] error: {e}")
             return {}
 
         for file_path in self.cicd_file_list:
@@ -132,7 +137,7 @@ class GitlabTool (BaseAgent):
                 file = self.__get_project_file__(project, file_path)
                 if file: self.project_details[projectID]["cicd_fles"][file_path] = file
             except Exception as e:
-                logging.error(f"[GitlabTool::update_project_details] error: {e}")
+                logger.error(f"[GitlabAgent::update_project_details] error: {e}")
                 pass
 
         return self.project_details[projectID]
@@ -146,18 +151,18 @@ class GitlabTool (BaseAgent):
     # Async Updates for Project Details
     async def update_project_details(self):
         """Asynchronously updates details for all projects."""
-        logging.debug("[GitlabTool] Starting async project details update")
+        logger.debug("[GitlabAgent] Starting async project details update")
         try:
             for project_id in self.gitlab_projects.keys():
                 self.project_details[project_id] = self._fetch_project_details(project_id)
             self.save_project_details_to_disk()
-            logging.info("[GitlabTool] Project details updated successfully")
+            logger.info("[GitlabAgent] Project details updated successfully")
         except Exception as e:
-            logging.error(f"[GitlabTool] Error updating project details: {e}")
+            logger.error(f"[GitlabAgent] Error updating project details: {e}")
 
     def update_project_details_async(self):
         """Runs the async function in a separate thread to avoid blocking."""
-        logging.debug("[GitlabTool] Starting async project details update in background thread")
+        logger.debug("[GitlabAgent] Starting async project details update in background thread")
 
         def run():
             asyncio.run(self.update_project_details())
@@ -194,7 +199,7 @@ class GitlabTool (BaseAgent):
             >>> get_cicd_metrics([421, 123])
             {421: 0.67, 123: 1.0}
         """
-        logging.debug("[get_cicd_metrics] Entering method")
+        logger.debug("[get_cicd_metrics] Entering method")
 
         # Get all project IDs if no specific list is provided
         if not project_list:
@@ -205,7 +210,7 @@ class GitlabTool (BaseAgent):
             try:
                 cicd_metrics[projectID] = self.level_cicd_integration(projectID)
             except Exception as e:
-                logging.error(f"[get_cicd_metrics] Error processing project {projectID}: {e}")
+                logger.error(f"[get_cicd_metrics] Error processing project {projectID}: {e}")
                 cicd_metrics[projectID] = None  # Indicate failure for this project
 
         return cicd_metrics
@@ -213,7 +218,7 @@ class GitlabTool (BaseAgent):
     # Fetch Project Details
     def _fetch_project_details(self, projectID: int):
         """Retrieves details for a specific project (runs synchronously)."""
-        logging.debug(f"[GitlabTool::_fetch_project_details] Fetching details for project {projectID}")
+        logger.debug(f"[GitlabAgent::_fetch_project_details] Fetching details for project {projectID}")
 
         project = self.client.projects.get(projectID, statistics=True)
         details = {"cicd_variables": {}, "cicd_files": {}}
@@ -221,7 +226,7 @@ class GitlabTool (BaseAgent):
             for v in project.variables.list(iterator=True):
                 details["cicd_variables"][v.key] = v.value
         except Exception as e:
-            logging.error(f"[GitlabTool::_fetch_project_details] error: {e}")
+            logger.error(f"[GitlabAgent::_fetch_project_details] Project {projectID} error: {e}")
 
         for file_path in self.cicd_file_list:
             try:
@@ -229,7 +234,7 @@ class GitlabTool (BaseAgent):
                 if file:
                     details["cicd_files"][file_path] = file
             except Exception as e:
-                logging.error(f"[GitlabTool::_fetch_project_details] error: {e}")
+                logger.error(f"[GitlabAgent::_fetch_project_details] error: {e}")
 
         return details
 
@@ -268,8 +273,8 @@ def get_projects () -> dict:
     Returns:
         A dictionary containing the list of projects with their metadata.
     """
-    logging.debug("[get_projects] entering method")
-    project_data = GitlabTool.instance().gitlab_projects
+    logger.debug("[get_projects] entering method")
+    project_data = GitlabAgent.instance().gitlab_projects
     #return json.dumps(project_data, indent=4, ensure_ascii=False)
     return project_data
 
@@ -290,17 +295,17 @@ def get_project_id (projectNAME: str) -> Optional[int]:
         >>> get_project_id("ERDDAP")
         421
     """
-    logging.debug(f"[get_project_id] entering method with param: {projectNAME}")
-    project_list = GitlabTool.instance().gitlab_projects
+    logger.debug(f"[get_project_id] entering method with param: {projectNAME}")
+    project_list = GitlabAgent.instance().gitlab_projects
     try:
         for k in project_list:
             if project_list[k]["name"].lower() == projectNAME.lower():
-                logging.debug(f"[get_project_id] project id {k} for '{projectNAME}'") 
+                logger.debug(f"[get_project_id] project id {k} for '{projectNAME}'")
                 return k
             else:
-               logging.debug("[get_project_id] {}".format(project_list[k]["name"]))
+               logger.debug("[get_project_id] {}".format(project_list[k]["name"]))
     except Exception as e:
-        logging.error(f"[get_projects] error: {e}")
+        logger.error(f"[get_projects] error: {e}")
 
     return None
 
@@ -308,8 +313,8 @@ def get_project_id (projectNAME: str) -> Optional[int]:
 def get_project_details (projectID: int) -> Optional[dict]:
     """Retrieves detailed information about a specific GitLab project by its project ID.
     """
-    logging.debug(f"[update_project_details] entering method with param: {projectID}")
-    project_data = GitlabTool.instance().get_project_details(projectID)
+    logger.debug(f"[update_project_details] entering method with param: {projectID}")
+    project_data = GitlabAgent.instance().get_project_details(projectID)
     #return json.dumps(project_data, indent=4, ensure_ascii=False)
     return project_data
 
@@ -380,25 +385,25 @@ def level_cicd_integration(projectID: int) -> Optional[int]:
         0.67  # (2/3 files present)
     """
 
-    logging.debug(f"[level_cicd_integration] entering method with param: {projectID}")
-    return GitlabTool.instance().level_cicd_integration(projectID)
+    logger.debug(f"[level_cicd_integration] entering method with param: {projectID}")
+    return GitlabAgent.instance().level_cicd_integration(projectID)
 
 @tool
 def get_cicd_metrics(project_list: list = []) -> dict:
     """Computes the CI/CD integration level for a list of GitLab projects or all if project_list is empty
     """
-    logging.debug("[get_cicd_metrics] Entering method")
+    logger.debug("[get_cicd_metrics] Entering method")
 
     # Get all project IDs if no specific list is provided
     if not project_list:
-        project_list = list(GitlabTool.instance().gitlab_projects.keys())  # ✅ Get all project IDs
+        project_list = list(GitlabAgent.instance().gitlab_projects.keys())  # ✅ Get all project IDs
 
     cicd_metrics = {}
     for projectID in project_list:
         try:
-            cicd_metrics[projectID] = GitlabTool.instance().level_cicd_integration(projectID)
+            cicd_metrics[projectID] = GitlabAgent.instance().level_cicd_integration(projectID)
         except Exception as e:
-            logging.error(f"[get_cicd_metrics] Error processing project {projectID}: {e}")
+            logger.error(f"[get_cicd_metrics] Error processing project {projectID}: {e}")
             cicd_metrics[projectID] = None  # Indicate failure for this project
 
     #return json.dumps(cicd_metrics, indent=4, ensure_ascii=False)  # ✅ Return JSON string
@@ -431,3 +436,10 @@ B = """Computes the CI/CD integration level for a list of GitLab projects.
         >>> get_cicd_metrics([])
         '{"421": 0.67, "123": 1.0, "789": 0.33, "555": null}'
     """
+
+# Main Workflow
+if __name__ == "__main__":
+    agent = GitlabAgent.instance()
+    agent.start_llm()
+    agent.connect_streaming()
+    agent.run_agent(use_memory=False)
