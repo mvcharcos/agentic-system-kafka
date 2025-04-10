@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import uuid
 import inspect
 import logging.config
 import importlib
@@ -44,6 +45,7 @@ class BaseAgent (ABC):
 
     def __init__(self, name):
         self.name = name
+        self.id = str(uuid.uuid4())
         self.seen_agent_responses = {}  # key: question → set of (agent, response)
 
     # @abstractmethod
@@ -58,50 +60,75 @@ class BaseAgent (ABC):
         self.use_memory = use_memory
 
         for message in self.listen():
-            if message is None:
+            process_id = ""
+            if message is None or "original_question" not in message:
+                logger.warning("Message does not contain original_question")
+                continue
+            if message is None or "question_id" not in message:
+                logger.warning("Message does not contain question_id")
                 continue
             try:
                 logger.debug(f"[{self.name}] Received: {message}")
+                if "sender" in message:
+                    if "id" in message["sender"] and message["sender"]["id"] == self.id:
+                        logger.debug(f"Skipping message that I just sent")
+                        continue
+                    if "name" in message["sender"] and message["sender"]["name"] == self.name:
+                        logger.debug(f"Skipping message from a similar agent")
+                        continue
+
+                process_id = self.send_status(message, "processing")
                 # Skip if this message contains no new info
                 if self.is_history_already_seen(message):
                     logger.debug(f"[{self.name}] Skipping redundant message")
+                    self.send_status(message, "seen", process_id=process_id)
                     continue
                 if not self.relevance_checker(message):
                     logger.debug(f"[{self.name}] Skipping message (not relevant)")
+                    self.send_status(message, "skipped", process_id=process_id)
                     continue
 
                 improved = self.handle_message(message)
                 if improved:
                     logger.info(f"[{self.name}] Responding with improvement")
-                    self.send({
+                    self.send_message({
                         "original_question": message["original_question"],
+                        "question_id": message.get("question_id", ""),
                         "latest_response": improved,
-                        "sender": self.name,
+                        "sender": {"name": self.name, "id": self.id},
                         "history": message.get("history", []) + [{
                             "agent": self.name,
                             "timestamp": time.time(),
                             "response": improved
                         }]
                     })
+                    self.send_status(message, "processed", process_id=process_id)
                     # Merge in the newly seen history
-                    self.seen_agent_responses[message["original_question"]].add((self.name, improved))
+                    if "question_id" in message and message["question_id"]:
+                        self.seen_agent_responses[message["question_id"]].add((self.name, improved))
 
             except Exception as e:
+                if process_id:
+                    self.send_status(message, "error", process_id=process_id)
                 logger.error(f"[{self.name}] Error: {e}", exc_info=True)
 
-    def connect_streaming(self, bootstrap_servers: str = "localhost:29092", consume_topic: str = "oceanchat", produce_topic: str = "oceanchat"):
+    def connect_streaming(self,
+                          bootstrap_servers: str = "localhost:29092",
+                          message_topic: str = "oceanchat_messages",
+                          status_topic: str = "oceanchat_status"):
         self.consumer = KafkaConsumer(
-            consume_topic,
+            message_topic,
             bootstrap_servers=bootstrap_servers,
             value_deserializer=lambda m: safe_deserializer(m),
-            auto_offset_reset='earliest',
+            auto_offset_reset='latest',
             group_id= f"agent-group-{self.name}"
         )
         self.producer = KafkaProducer(
             bootstrap_servers=bootstrap_servers,
             value_serializer=lambda m: json.dumps(m).encode('utf-8')
         )
-        self.produce_topic = produce_topic
+        self.message_topic = message_topic
+        self.status_topic = status_topic
 
     def listen(self):
         logger.info(f"[{self.name}] Waiting for messages on Kafka topic...")
@@ -112,8 +139,20 @@ class BaseAgent (ABC):
         except Exception as e:
             logger.error(f"[{self.name}] Error while consuming: {e}", exc_info=True)
 
-    def send(self, message: dict):
-        self.producer.send(self.produce_topic, message)
+    def send_message(self, message: dict):
+        self.producer.send(self.message_topic, message)
+
+    def send_status(self, message: dict, status: str, process_id: str = str(uuid.uuid4())):
+        to_be_sent = {
+                      "type": "status",
+                      "status": status,
+                      "agent": {"name": self.name, "id": self.id},
+                      "conversation_id": message.get("question_id", "unknown"),
+                      "process_id": process_id,
+                      "timestamp": time.time()
+                    }
+        self.producer.send(self.status_topic, to_be_sent)
+        return process_id
 
     def start_llm(self,
                   llm_model = "gemini-2.0-flash-lite-preview-02-05",
@@ -167,8 +206,6 @@ class BaseAgent (ABC):
         if (message is None or
                 "original_question" not in message):
             return False
-        if "sender" in message and message["sender"] == self.name:
-            return False
         user_question = message.get("original_question", "")
         latest_response = message.get("latest_response", "")
         formatted_history = ""
@@ -211,10 +248,13 @@ class BaseAgent (ABC):
 
     def build_combined_history(self, message: dict) -> list:
         """Merge message['history'] and locally seen_agent_responses (deduplicated)."""
-        seen = self.seen_agent_responses.get(message["original_question"], set())
-        history_from_seen = [{"agent": agent, "response": response} for agent, response in seen]
-
         history_from_message = message.get("history", [])
+
+        if "question_id" in message and message["question_id"]:
+            seen = self.seen_agent_responses.get(message["question_id"], set())
+            history_from_seen = [{"agent": agent, "response": response} for agent, response in seen]
+        else:
+            return history_from_message
 
         # Deduplicate by agent + response
         all_history = {
@@ -229,8 +269,11 @@ class BaseAgent (ABC):
         original = message.get("original_question", "")
         latest = message.get("latest_response", "")
         exchange_conversation = message.get("history", [])
+
         # But instead of relying only on that message, use all you've seen:
-        all_seen_responses = self.seen_agent_responses.get(message["original_question"], set())
+        all_seen_responses = set()
+        if "question_id" in message and message["question_id"]:
+            all_seen_responses = self.seen_agent_responses.get(message["question_id"], set())
 
         exchange_section = ""
         if all_seen_responses:
@@ -281,22 +324,24 @@ class BaseAgent (ABC):
         )
 
     def is_history_already_seen(self, message: dict) -> bool:
-        question = message.get("original_question", "")
+        question_id = message.get("question_id", "")
         current_history = self.normalize_history(message.get("history", []))
 
-        if not current_history:
+        if not current_history or not question_id:
             return False
 
-        seen = self.seen_agent_responses.get(question, set())
+        seen = self.seen_agent_responses.get(question_id, set())
 
         # If current history is fully contained in what we've already seen, skip it
         return current_history.issubset(seen)
 
     def update_seen_history(self, message: dict):
-        question = message.get("original_question", "")
+        question_id = message.get("question_id", "")
+        if not question_id:
+            return
         current_observation = self.normalize_history(message.get("history", []))
 
-        existing = self.seen_agent_responses.get(question, set())
-        self.seen_agent_responses[question] = existing.union(current_observation)
+        existing = self.seen_agent_responses.get(question_id, set())
+        self.seen_agent_responses[question_id] = existing.union(current_observation)
 
 
