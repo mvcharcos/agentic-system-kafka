@@ -76,3 +76,5 @@ eventlet
 langgraph
 langchain_google_genai
 
+google-auth-oauthlib
+google-api-python-client

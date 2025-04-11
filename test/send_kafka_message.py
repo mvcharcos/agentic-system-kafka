@@ -15,7 +15,18 @@ user_id = "e4844c7f-1b79-499a-a98e-10e858ca275f"
 # Create a test message
 message = {
     "question_id": str(uuid.uuid4()),
-    "original_question": "What is the CI/CD status of ERDDAP?",
+    "original_question": "How many documents I have in my drive?",
+    "latest_response": "",
+    "history": [],
+    "sender": {
+        "name": "user",
+        "id": user_id
+    },
+    "timestamp": time.time()
+}
+message1 = {
+    "question_id": str(uuid.uuid4()),
+    "original_question": "Could you provide the content of the document of id 1QFKgp1v7plPznGUx51lnIskoCCuP4IcoZbJb6q2Cvhw?",
     "latest_response": "",
     "history": [],
     "sender": {
