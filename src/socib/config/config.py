@@ -60,18 +60,18 @@ with open(LLM_JSON_FILE, "r") as config_file:
     LLM_CONFIG = json.load(config_file)
 
 # Function to dynamically load tools
-def load_tools(tool_list):
-    tools = []
-    for tool_path in tool_list:
-        module_name, tool_name = tool_path.rsplit(".", 1)  # Splits "gitlab.get_projects" into ["gitlab", "get_projects"]
-        try:
-            module = importlib.import_module(f"socib.llm.tools.{module_name}")  # Dynamically import module
-            tool = getattr(module, tool_name)  # Get tool function
-            tools.append(tool)
-        except Exception as e:
-            logging.error(f"Could not load {module_name}")
-            logging.error(str(e))
-            continue
-    return tools
-
-LLM_TOOLS = load_tools(LLM_CONFIG["tools"])
+# def load_tools(tool_list):
+#     tools = []
+#     for tool_path in tool_list:
+#         module_name, tool_name = tool_path.rsplit(".", 1)  # Splits "gitlab.get_projects" into ["gitlab", "get_projects"]
+#         try:
+#             module = importlib.import_module(f"socib.llm.tools.{module_name}")  # Dynamically import module
+#             tool = getattr(module, tool_name)  # Get tool function
+#             tools.append(tool)
+#         except Exception as e:
+#             logging.error(f"Could not load {module_name}")
+#             logging.error(str(e))
+#             continue
+#     return tools
+#
+# LLM_TOOLS = load_tools(LLM_CONFIG["tools"])

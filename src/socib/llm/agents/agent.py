@@ -46,7 +46,9 @@ class BaseAgent (ABC):
     def __init__(self, name):
         self.name = name
         self.id = str(uuid.uuid4())
+        self.llm_agent = None
         self.seen_agent_responses = {}  # key: question → set of (agent, response)
+        self.agent_running = False
 
     # @abstractmethod
     # def todo (self): pass
@@ -55,7 +57,7 @@ class BaseAgent (ABC):
         if not self.llm_agent:
             logger.error("LLM agent was not initialized. Use start_llm to start method LLM agent.")
             return
-
+        self.agent_running = True
         logger.info(f"[{self.name}] Listening for messages...")
         self.use_memory = use_memory
 
@@ -86,14 +88,15 @@ class BaseAgent (ABC):
                 if not self.relevance_checker(message):
                     logger.debug(f"[{self.name}] Skipping message (not relevant)")
                     self.send_status(message, "skipped", process_id=process_id)
+                    self.update_seen_history(message)
                     continue
 
                 improved = self.handle_message(message)
                 if improved:
                     logger.info(f"[{self.name}] Responding with improvement")
                     self.send_message({
-                        "original_question": message["original_question"],
                         "question_id": message.get("question_id", ""),
+                        "original_question": message["original_question"],
                         "latest_response": improved,
                         "sender": {"name": self.name, "id": self.id},
                         "history": message.get("history", []) + [{
@@ -104,7 +107,9 @@ class BaseAgent (ABC):
                     })
                     self.send_status(message, "processed", process_id=process_id)
                     # Merge in the newly seen history
-                    if "question_id" in message and message["question_id"]:
+                    self.update_seen_history(message)
+                    # Add the current response
+                    if message["question_id"]:
                         self.seen_agent_responses[message["question_id"]].add((self.name, improved))
 
             except Exception as e:

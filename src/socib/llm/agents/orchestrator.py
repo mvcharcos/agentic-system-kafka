@@ -1,8 +1,10 @@
 import time
 import json
+import uuid
 import logging
 import argparse
 import threading
+from collections import defaultdict
 from kafka import KafkaConsumer, KafkaProducer
 from socib.config.config import LOGGING
 
@@ -32,10 +34,17 @@ class Orchestrator:
                   response_check_interval: int = 5
                  ):
         self.state = {}
-        self.seen_agent_responses = {}
+        self.id = str(uuid.uuid4())
+        self.name = "orchestrator"
         self.timeout_secs = timeout_secs
         self.check_interval = check_interval
         self.response_check_interval = response_check_interval
+        self.conversations = defaultdict(lambda: {
+            "original_question": "",
+            "history": [],
+            "history_set": set(),  # (agent, response) for deduplication
+            "responding_agents": set() # Names of agents that responded
+        })
 
         self.status_consumer = KafkaConsumer(
             status_topic,
@@ -83,9 +92,20 @@ class Orchestrator:
                 continue
             try:
                 logger.debug(f"[{self.name}] Received: {message}")
-                # TODO: merge the message to the seen_agent_responses dictionary to get the most complete of the responses.
-                self.seen_agent_responses[message.get("question_id")] = message
+                question_id = message.get("question_id")
+                conv = self.conversations[question_id]
+                conv["original_question"] = message.get("original_question", "")
 
+                for entry in message.get("history", []):
+                    agent = entry.get("agent")
+                    response = entry.get("response")
+                    key = (agent, response)
+                    if agent and response and key not in conv["history_set"]:
+                        conv["history"].append(entry)
+                        conv["history_set"].add(key)
+                        conv["responding_agents"].add(agent)  # ✅ Track contributing agent
+
+                logger.debug(f"[Orchestrator] Updated {question_id} → agents: {conv['responding_agents']}")
             except Exception as e:
                 logger.error(f"[{self.name}] Error: {e}", exc_info=True)
 
@@ -95,9 +115,10 @@ class Orchestrator:
             data = msg.value
             if data.get("type") != "status":
                 continue
-
-            self.process_status(data)
-            self.cleanup_expired_conversations()
+            try:
+                self.process_status(data)
+            except Exception as e:
+                logger.error(f"[{self.name}] Error: {e}", exc_info=True)
 
     def process_status(self, status_msg):
         conv_id = status_msg.get("conversation_id")  # Equal to question_id in agent messages
@@ -140,28 +161,54 @@ class Orchestrator:
             time.sleep(self.response_check_interval)
 
     def check_timeouts(self):
-        now = time.time()
-        remove_status = []
         for conv_id, conv in self.state.items():
-            conv_time = conv.get("timestamp")
-            if now - conv_time > self.timeout_secs:
-                remove_status.append(conv_id)
-        for conv_id in remove_status:
-            self.state.pop(conv_id)
+            now = time.time()
+            remove_status = []
+            if not conv:  # Skip conversations that do not have a working agent
+                continue
+            for process_id in conv:
+                conv_proc = conv[process_id]
+                conv_time = conv_proc.get("timestamp")
+                if now - conv_time > self.timeout_secs:
+                    remove_status.append(process_id)
+            for process_id in remove_status:
+                self.state[conv_id].pop(process_id)
 
 
     def send_final_conversations(self):
         # TODO: Note: it could happen that an agent sends a message or status after the final response.
-        for question_id, message in self.seen_agent_responses.items():
+        sent_conversation_ids = []
+        for question_id, conversation in self.conversations.items():
             if question_id not in self.state or not self.state[question_id]:
+                logger.info(f"Finalizing conversation: {question_id}")
                 self.message_producer.send(self.final_topic, {
                     "question_id": question_id,
-                    "original_question": message["original_Question"],
-                    "history": message["history"]
+                    "original_question": conversation["original_question"],
+                    "history": conversation["history"],
+                    "agents": list(conversation["responding_agents"])
                 })
-                self.seen_agent_responses.pop(question_id, None)
-                if question_id in self.state:
-                    self.state.pop(question_id)
+                sent_conversation_ids.append(question_id)
+
+        for question_id in sent_conversation_ids:
+            self.conversations.pop(question_id, None)
+            if question_id in self.state:
+                self.state.pop(question_id)
+
+
+    def update_seen_history(self, message: dict):
+        question_id = message.get("question_id", "")
+        if not question_id:
+            return
+        history= message.get("history", [])
+        current_observation = set(
+            (entry.get("agent"), entry.get("response"))
+            for entry in history
+            if "agent" in entry and "response" in entry
+        )
+
+        existing = self.seen_agent_responses.get(question_id, set())
+        self.seen_agent_responses[question_id] = existing.union(current_observation)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the Orchestrator")
