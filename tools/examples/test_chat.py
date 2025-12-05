@@ -20,7 +20,6 @@ sys.path.append('../..')
 
 _ = load_dotenv(find_dotenv()) # read local .env file
 
-# Secret Key: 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
 openai.api_key  = os.environ['OPENAI_API_KEY']
 
 persist_directory = 'data/chroma/'
